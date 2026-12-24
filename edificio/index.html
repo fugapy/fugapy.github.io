@@ -544,9 +544,20 @@ const ang = (az, el, d, t) => { const a = (az * Math.PI) / 180, e = (el * Math.P
 const desde = (az, el, d, t) => { const a = (az * Math.PI) / 180, e = (el * Math.PI) / 180; return [new THREE.Vector3(t.x - Math.sin(a) * Math.cos(e) * d, t.y + Math.sin(e) * d, t.z - Math.cos(a) * Math.cos(e) * d), t]; };
 const lejos = () => { const a = cam.aspect; return a < 0.62 ? 1.12 : a < 1 ? 1.1 : 1; };
 function volar([o, t], ms = 1500, fov = 34) { vuelo = { t0: tReal, ms, a: cam.position.clone(), b: o, ta: ctl.target.clone(), tb: t, fa: cam.fov, fb: fov }; if (!ms) { cam.position.copy(o); ctl.target.copy(t); cam.fov = fov; cam.updateProjectionMatrix(); vuelo = null; ctl.update(); } sucio = 3; }
-function pasoVuelo() { if (!vuelo) return; const v = vuelo, k0 = cl((tReal - v.t0) / v.ms), k = k0 * k0 * k0 * (k0 * (6 * k0 - 15) + 10); // en arco: se interpola el ángulo alrededor del objetivo
+function pasoVuelo() { if (!vuelo) return; const v = vuelo, k0 = cl((tReal - v.t0) / v.ms); if (E.adentro && v.a.y > v.b.y + 2.6) return bajarAlPiso(v, k0); const k = k0 * k0 * k0 * (k0 * (6 * k0 - 15) + 10); // en arco: se interpola el ángulo alrededor del objetivo
   const A = v.a.clone().sub(v.ta), B = v.b.clone().sub(v.tb), sa = new THREE.Spherical().setFromVector3(A), sb = new THREE.Spherical().setFromVector3(B); let dt = sb.theta - sa.theta; while (dt > Math.PI) dt -= 2 * Math.PI; while (dt < -Math.PI) dt += 2 * Math.PI;
   ctl.target.lerpVectors(v.ta, v.tb, k); cam.position.setFromSpherical(new THREE.Spherical(Math.exp(mezcla(Math.log(sa.radius), Math.log(sb.radius), k)), mezcla(sa.phi, sb.phi, k), sa.theta + dt * k)).add(ctl.target); cam.fov = mezcla(v.fa, v.fb, k); cam.updateProjectionMatrix(); cam.lookAt(ctl.target); if (k0 >= 1) vuelo = null; sucio = 3; }
+// entrada desde arriba: primero se para sobre el ambiente, por encima de los muros, y recién ahí baja derecho
+function bajarAlPiso(v, k0) {
+  const e = (x) => { x = cl(x); return x * x * (3 - 2 * x); }, h = e(k0 / 0.66), b = e((k0 - 0.56) / 0.44), g = e((k0 - 0.4) / 0.42), ar = v.b.y + 3.2;
+  cam.position.set(mezcla(v.a.x, v.b.x, h), mezcla(ar + (v.a.y - ar) * Math.pow(1 - h, 1.5), v.b.y, b), mezcla(v.a.z, v.b.z, h));
+  // se acerca mirando al ambiente; el giro se hace recién cuando ya está encima
+  const vuelta = (x) => Math.atan2(Math.sin(x), Math.cos(x)), A = new THREE.Spherical().setFromVector3(v.ta.clone().sub(v.a)), B = new THREE.Spherical().setFromVector3(v.tb.clone().sub(v.b));
+  const y0 = Math.atan2(v.b.x - v.a.x, v.b.z - v.a.z), dist = Math.hypot(v.b.x - cam.position.x, v.b.z - cam.position.z), baja = Math.PI - Math.atan2(dist + 1.2, Math.max(0.5, cam.position.y - v.b.y + 1.2)), i = e(k0 / 0.3);
+  const th = mezcla(A.theta, A.theta + vuelta(y0 - A.theta), i) + vuelta(B.theta - y0) * g;
+  const d = new THREE.Vector3().setFromSphericalCoords(1, mezcla(mezcla(A.phi, baja, i), B.phi, e((k0 - 0.56) / 0.44)), th);
+  ctl.target.copy(cam.position).addScaledVector(d, 0.2); cam.fov = mezcla(v.fa, v.fb, h); cam.updateProjectionMatrix(); cam.lookAt(ctl.target); if (k0 >= 1) vuelo = null; sucio = 3;
+}
 const P0 = (y) => new THREE.Vector3(0, y, 0);
 function encuadre(ms = 1500) {
   const L = lejos(), m = E.modo; if (E.adentro) return;
@@ -583,7 +594,8 @@ const CUARTOS = { estar: [[-6.5, 6.95, 1.55], [-10.6, 12.6, 1.0]], cocina: [[-7.
 function entrar(r, ms = 1800) {
   if (r === "planta") { salirAdentro(); poner({ abrir: 1 }); encuadre(ms); return; }
   if (!NIV[E.piso].tipo) E.piso = 20; const z = NIV[E.piso].z0, [o, t] = CUARTOS[r], a = V(o[0], o[1], z + o[2]), b = V(t[0], t[1], z + t[2]), d = b.sub(a).normalize();
-  amueblar(E.piso); poner({ adentro: r, abrir: 0 }); document.body.classList.add("adentro"); Object.assign(ctl, { enableZoom: false, enablePan: false, minDistance: 0.05, rotateSpeed: -0.45, maxPolarAngle: 2.2, minPolarAngle: 0.9 }); U.interior.value = 1;
+  amueblar(E.piso); poner({ adentro: r, abrir: E.adentro ? E.abrir : 1 }); // se entra desde arriba, con el piso abierto; el techo baja recién al llegar
+  document.body.classList.add("adentro"); Object.assign(ctl, { enableZoom: false, enablePan: false, minDistance: 0.05, rotateSpeed: -0.45, maxPolarAngle: 2.2, minPolarAngle: 0.9 }); U.interior.value = 1;
   volar([a, a.clone().addScaledVector(d, 0.2)], ms, cam.aspect < 1 ? 74 : 62); rotulos();
 }
 
@@ -605,6 +617,7 @@ let antes = 0;
 function tic(ahora, dt) {
   tReal = ahora; U.t.value = ahora / 1000; pasoTour(dt);
   if (E.play && E.modo === "obra") { E.u = Math.min(1, E.u + dt / (E.tour ? 11800 : 17000)); if (E.u >= 1) E.play = false; sucio = 2; rotulos(); }
+  if (E.adentro && E.abrir && (!vuelo || tReal - vuelo.t0 > vuelo.ms * 0.86)) { E.abrir = 0; sucio = 3; }
   const k = 1 - Math.exp(-dt / 330); for (const n of ["sep", "abrir"]) { const d = E[n] - quieto[n]; if (Math.abs(d) > 1e-4) { quieto[n] += d * k; if (Math.abs(d) < 0.004) quieto[n] = E[n]; sucio = 2; } }
   if (vuelo) pasoVuelo(); else { ctl.autoRotate = !E.adentro && !REDUCIR && (E.tour ? E.modo !== "obra" : E.play); ctl.autoRotateSpeed = E.tour ? (E.modo === "sol" ? -0.9 : 0.9) : 0.5; ctl.update(dt / 1000); }
   if (obra.grua?.visible || obra.retro?.visible) sucio = Math.max(sucio, 1);
@@ -642,7 +655,7 @@ try {
   av("Levantando 30 pisos", 45); await new Promise((r) => setTimeout(r, 20)); armarEdificio(); armarObra(); armarRedes();
   av("Trayendo el barrio", 75); await new Promise((r) => setTimeout(r, 20)); armarBarrio(b);
   conectar(); ponerSol(); ambiente(); medir(); modo("obra", 0);
-  if (SHOT) { let ta = 0; window.S = { E, U, poner, modo, entrar, tour, encuadre, volar, desde, ponerSol, cam, ctl, R3, amueblar, medir, P0 }; window.cuadroEn = (ms) => { const d = Math.max(1, ms - ta); ta = ms; tic(ms, d); }; cuadroEn(16); }
+  if (SHOT) { let ta = 0; window.S = { NIV, E, U, poner, modo, entrar, tour, encuadre, volar, desde, ponerSol, cam, ctl, R3, amueblar, medir, P0 }; window.cuadroEn = (ms) => { const d = Math.max(1, ms - ta); ta = ms; tic(ms, d); }; cuadroEn(16); }
   else { R3.setAnimationLoop(bucle); }
   if (/(^|\.)fugapy\.com$/.test(location.hostname) || Q.has("web")) $("#pedir").hidden = false;
   document.body.classList.add("listo"); window.READY = 1;
